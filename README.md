@@ -2,7 +2,7 @@
 
 NEXUS AI is a local-first, zero-paid-service logistics intelligence and automation platform. It demonstrates how a governed AI assistant can answer operational questions from verified business records without sending data to a paid cloud service.
 
-**Current status:** M1.1 and M1.2 passed; M1.3 passed for its isolated database scope. M1.4 security source and tests are prepared; deployment and live permission tests require separate approval. The real nexus_ai database remains unmigrated, and M1.2 evidence is intact. Both ADRs remain Proposed. See [M1.3 evidence](docs/M1_3_VERIFICATION.md) and [M1.4 preparation evidence](docs/M1_4_VERIFICATION.md). No commit or push was made.
+**Current status:** **M1.4 PASS under #015.** Deployment verification passed all 22 assertions; approved runtime activation and 49 authenticated permission tests passed, with independent review. Only nexus_app and nexus_tool have SCRAM-backed LOGIN; nexus_owner remains NOLOGIN/passwordless. Runtime credentials are private and Git-ignored. Target-database-scoped security was explicitly accepted; other databases may retain PUBLIC CONNECT/TEMP. M1.5 PASS under #019: approved Scope A seeded the deterministic 4/9/10 dataset and passed its exact no-op and read-only integration checks; Scope B passed all six isolated rollback-scoped constraint tests. The marked nexus_m15_checks clone is retained. See [M1.5 evidence](docs/M1_5_VERIFICATION.md) and the [seed runbook](backend/SEED_RUNBOOK.md). Both ADRs remain Proposed. See [M1.4 evidence](docs/M1_4_VERIFICATION.md).
 
 ## Product overview
 
@@ -72,7 +72,7 @@ The roadmap is sequenced by dependency, not by calendar commitment. Foundation p
 | Milestone | Focus | Status |
 | --- | --- | --- |
 | M0 | Product and architecture foundation | Documentation complete |
-| M1 | Local environment and database foundation | M1.1–M1.2 PASS; M1.3 PASS (isolated database); M1.4 preparation only; M1.5 planned |
+| M1 | Local environment and database foundation | M1.1–M1.2 PASS; M1.3 PASS (isolated database); M1.4 PASS; M1.5 PASS |
 | M2 | Read-only tools and FastAPI API | Planned |
 | M3 | Local LLM, LangGraph, and MCP integration | Planned |
 | M4 | Next.js end-to-end MVP | Planned |
@@ -197,7 +197,7 @@ The [migration runbook](backend/MIGRATIONS.md) explains installation, target gua
 
 Online `migration-current` and `migration-check` use read-only transactions on the owned test database. `migration-upgrade-test` and `migration-downgrade-test` mutate only exact database `nexus_m13_test` on `127.0.0.1:5432`, with required ownership comment `nexus-ai:m1.3-disposable`. They consume the existing ignored credential file only on explicit invocation and never rewrite it. A target guard is a tooling safeguard, not a substitute for database privileges; the temporary bootstrap administrator is not a future application runtime account.
 
-The owner explicitly approved initial installation/lock regeneration, disposable database creation/comment, test DML, upgrade and one destructive test-only downgrade/re-upgrade; these completed successfully. Future state-changing runs still require approval. No database is auto-created. Real `nexus_ai` and M1.2 evidence are excluded from this migration environment. Both remain unchanged; applying the real schema would require a separately reviewed and approved plan. See [M1_3_VERIFICATION.md](docs/M1_3_VERIFICATION.md) for actual results and remaining gates. M1.4 preparation is described below; execution requires separate approval.
+The owner explicitly approved initial installation/lock regeneration, disposable database creation/comment, test DML, upgrade and one destructive test-only downgrade/re-upgrade; these completed successfully. Future state-changing runs still require approval. No database is auto-created. Real `nexus_ai` and M1.2 evidence are excluded from this migration environment. During M1.3 both remained unchanged. The separately approved #013 deployment later applied the real schema through the dedicated security deployment entry point; M1.2 evidence remains intact. See [M1_3_VERIFICATION.md](docs/M1_3_VERIFICATION.md) for actual results and remaining gates. M1.4 deployment status and remaining execution gates are described below.
 
 ## Known limitations
 
@@ -212,17 +212,20 @@ The owner explicitly approved initial installation/lock regeneration, disposable
 Resolved decisions and open questions are tracked in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#assumptions-and-unresolved-decisions) and the ADRs.
 
 
-## Database security preparation (M1.4)
+## Database security deployment (M1.4)
 
-M1.4 is **PARTIAL overall: preparation only**. Read the [security plan](backend/security/README.md),
+M1.4 **PASS** after separately approved activation, authenticated tests and review. Read the [security plan](backend/security/README.md),
 [prepared test instructions](backend/security/TESTING.md) and [verification evidence](docs/M1_4_VERIFICATION.md).
 `make security-plan` and `make security-sql` inspect source offline. They do not apply
 migrations, roles, views, grants or credentials. Normal verification skips live security tests.
 
-The proposed owner remains NOLOGIN. Runtime roles start disabled; tool SELECT is
+The owner remains NOLOGIN/passwordless; only nexus_app and nexus_tool have LOGIN. Tool SELECT is
 limited to three unfiltered views, and app INSERT is limited to audit writer columns
 without id/RETURNING or direct sequence access. Customer email remains visible in the
-lookup view. The proposal protects nexus_ai objects; runtime LOGIN requires an explicit
-cross-database PUBLIC access decision. Actual grants and authenticated positive/negative
-tests remain unexecuted, pending separate approval. Both ADRs remain Proposed. Stop
-before M1.5.
+lookup view. The policy protects nexus_ai objects. The owner explicitly accepted that other
+databases may retain PUBLIC CONNECT/TEMP; no cluster-wide isolation is claimed.
+The official checker, 49 authenticated tests and independent review passed. The
+rollback-scoped audit INSERT consumed one identity value; no test rows remain.
+The ignored mode0600 infra/.env.runtime was created once; do not rerun provisioning
+or expose its contents. Future credential changes or state-changing test runs
+require explicit approval. Both ADRs remain Proposed. M1.5 Scope A and Scope B passed under separate owner approvals. The deterministic dataset and marked constraint-test clone remain in place; no clone cleanup or drop occurred. See the M1.5 verification report.

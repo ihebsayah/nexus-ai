@@ -1,14 +1,23 @@
 # M1.4 target-scoped database security plan
 
-Preparation only: **neither SQL file has been executed**. Deployment, credentials,
-LOGIN activation and runtime privilege tests need a separate explicit owner approval.
+Current state (#015): **M1.4 PASS**. The owner separately approved secure runtime
+activation, target-database-scoped security and rollback-scoped tests including
+identity-sequence side effects. Only nexus_app/nexus_tool have SCRAM-backed LOGIN;
+nexus_owner remains NOLOGIN/passwordless. The official checker passed all 22
+assertions and 49 authenticated permission tests passed, with independent review.
+The mode0600 infra/.env.runtime is private and Git-ignored; never print its contents
+or overwrite it. Provisioning executed once; do not rerun it or replay the committed
+schema/security SQL. Future rotation or state-changing tests require explicit
+approval. See [actual evidence](../../docs/M1_4_VERIFICATION.md). Historical design
+notes below describe the initial disabled-role deployment where indicated.
 The frozen `0001_initial_schema` revision and existing M1.3 target guards stay intact.
 
 ## Contract and choices
 
-The database remains owned by bootstrap `postgres`. Exactly three new roles are
-proposed, initially NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT,
-NOREPLICATION and NOBYPASSRLS, with no memberships in either direction:
+The database remains owned by bootstrap `postgres`. Three designated roles were
+created under #013 as NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT,
+NOREPLICATION and NOBYPASSRLS, with no memberships in either direction. Under #015
+only app/tool LOGIN and password presence changed; all other attributes/grants remain:
 
 | Role | Owned objects / effective capability in nexus_ai |
 | --- | --- |
@@ -65,8 +74,9 @@ set their local search path and tests must distinguish SET ROLE from real logins
 
 No sequence ACL is granted. PostgreSQL 16 identity generation uses an internal
 NextValueExpr without a direct sequence-permission check, unlike explicit nextval.
-Future live tests must prove audit INSERT omitting id succeeds and direct sequence
-SELECT/nextval/setval fails; preparation does not claim these tests passed.
+The approved #015 live tests proved audit INSERT omitting id succeeds without
+direct sequence access. Sequence SELECT/nextval were denied; sequence UPDATE
+privilege is catalog-verified instead of risking a destructive setval probe.
 
 ## Important cross-database limitation and LOGIN gate
 
@@ -75,9 +85,9 @@ nexus_m12_verify and nexus_m13_test can still be inherited by a future LOGIN rol
 Target database ACLs cannot express a per-role DENY that overrides PUBLIC elsewhere.
 This is a **nexus_ai object/DDL boundary**, not cluster-wide confinement.
 
-All roles remain NOLOGIN after apply_security.sql. **Stop before runtime LOGIN
-activation unless the owner explicitly acknowledges this target-scoped limitation
-or separately approves an HBA/other-database isolation plan.** No HBA modification,
+All roles were NOLOGIN after apply_security.sql. Under #015 the owner explicitly
+accepted this target-scoped limitation and approved only app/tool activation.
+Future scope changes require separate approval of an isolation plan. No HBA modification,
 other-database ACL change or credential is prepared implicitly by the SQL files.
 Existing protected databases must not be altered to hide the limitation.
 
@@ -150,8 +160,15 @@ provisioner below; do not interpolate secrets into logged SQL/argv.
 - [Identity execution](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/executor/execExprInterp.c)
 - [Sequence ACL checks](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/commands/sequence.c)
 
-Security deployment evidence is source-only: no DDL/DCL execution, login/credential creation,
-effective live grant test or persistent security change has been performed here.
+The schema and disabled-role policy were applied under #013. Under #014 the
+corrected read-only verifier passed, including effective grants, PUBLIC/default
+ACLs and exact view contracts. NULL ACLs use object defaults; empty arrays retain
+empty semantics. Views use a closed plain-projection token grammar plus exact
+column names/order/types, source OIDs, ownership and explicit security options.
+Arbitrary equivalent SQL is intentionally unsupported and fails closed.
+Under #015 the approved credential creation and 49 authenticated permission tests
+completed successfully. No schema or security DDL was replayed.
+Do not repeat initial-apply or apply on deployed state.
 
 ## Prepared backend entry points
 
@@ -163,18 +180,19 @@ make security-sql
 backend/.venv/bin/python -m nexus.persistence.security_admin --help
 ```
 
-The following commands are **proposed and unexecuted**. Each mutating command
+The initial-apply and apply commands below were executed once under #013;
+they are historical command references, **not rerun instructions**. Each future mutating command
 needs separate owner approval; `--execute` is an operator acknowledgement, not a
 substitute for approval. No command creates a database or starts infrastructure.
 The expected cluster identifier below is the observed M1.2 cluster; a mismatch
 must stop for investigation rather than substituting a freshly queried identifier.
 
 ```sh
-# Read-only: NOT_DEPLOYED/exit 2 on current empty target; no credential output.
+# Read-only: passed all 22 assertions under #014; no credential output.
 backend/.venv/bin/python -m nexus.persistence.security_admin check --database nexus_ai --expected-cluster-id 7705524319955709990 --env-file infra/.env
-# Future initial schema transaction only: exact frozen 0001, empty target only.
+# Executed once under #013; do not rerun: exact frozen 0001, empty target only.
 backend/.venv/bin/python -m nexus.persistence.security_admin initial-apply --database nexus_ai --expected-cluster-id 7705524319955709990 --env-file infra/.env --execute
-# Future separate security transaction; leaves all three roles NOLOGIN.
+# Executed once under #013; do not rerun: leaves all three roles NOLOGIN.
 backend/.venv/bin/python -m nexus.persistence.security_admin apply --database nexus_ai --expected-cluster-id 7705524319955709990 --expected-schema-sha256 "$APPROVED_INITIAL_SCHEMA_SHA256" --env-file infra/.env --execute
 # Then repeat the read-only check above; all assertions must pass.
 ```
@@ -205,18 +223,20 @@ inside the post-deployment SQL. Partial state stops for manual read-only inspect
 
 ## Future credential procedure — execution approval gate
 
-The prepared `runtime_credentials` module is **unexecuted**. Import/help and mocked
-unit tests do not create credentials. Do not activate LOGIN by adapting deployment
-commands or typing password-bearing ALTER ROLE statements. After successful catalog
-verification and separate explicit approval, the exact proposed command is:
+The `runtime_credentials` module **executed once under #015** after explicit owner
+approval, hardening review and fresh prechecks. Existing runtime credentials must
+not be overwritten or rotated. Import/help and mocked unit tests create no secrets.
+Do not type password-bearing ALTER ROLE statements. This exact executed command is
+a historical reference, not a rerun instruction:
 
 ```sh
-# Persistent secret file plus both runtime PASSWORD/LOGIN changes; UNEXECUTED.
+# Executed once under #015; do not rerun or overwrite the existing file.
 backend/.venv/bin/python -m nexus.persistence.runtime_credentials provision --database nexus_ai --expected-cluster-id 7705524319955709990 --env-file infra/.env --runtime-env-file infra/.env.runtime --acknowledge-target-scope --execute
 ```
 
-It repeats identity/catalog checks, proves runtime roles
-are disabled with no live runtime sessions, requires target-scope acknowledgement,
+It repeats identity/catalog checks and requires all three designated roles to be
+NOLOGIN and passwordless, with no live runtime sessions, before generating anything.
+This refuses credential rotation if state drifts. It requires target-scope acknowledgement,
 and generates two independent
 `secrets.token_urlsafe(48)` values in process. It uses `os.open` with O_CREAT|O_EXCL,
 O_NOFOLLOW and mode 0600 for ignored infra/.env.runtime; write only app/tool
@@ -232,7 +252,8 @@ plpgsql and any preload libraries, then suppresses statement, duration, sampling
 error-statement, debug-plan and parameter logging for its transaction. It sets SCRAM
 password encryption. Fixed generic failure messages omit driver exceptions. Utility
 PASSWORD clauses use psycopg SQL composition through the driver, avoiding SQLAlchemy
-exception rendering of secret SQL. These are source controls awaiting runtime proof. Server
+exception rendering of secret SQL. These controls were inspected before the approved run; runtime auth and bounded
+secret-leak checks passed. Server
 logging outside session controls, privileged monitoring, trusted administrators and
 OS/process-memory access remain residual risks. LOGIN must remain disabled until
 catalog verification passes and the owner accepts PUBLIC CONNECT/TEMP exposure in

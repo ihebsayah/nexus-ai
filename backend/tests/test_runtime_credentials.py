@@ -2,10 +2,15 @@
 
 import secrets
 from pathlib import Path
+from typing import cast
+from unittest.mock import MagicMock
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection
 
 from nexus.persistence import runtime_credentials as credentials
+from nexus.persistence.migration_settings import MigrationSafetyError
 
 
 def arguments(path: Path) -> list[str]:
@@ -69,3 +74,49 @@ def test_credential_driver_failure_is_redacted(
     assert "sensitive-test-value" not in output.out + output.err
     assert "details suppressed" in output.err
     assert not future.exists()
+
+
+@pytest.mark.parametrize("guard_result", [False, None])
+def test_role_password_or_login_drift_stops_before_generation(
+    guard_result: bool | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = MagicMock()
+    connection = engine.connect.return_value.__enter__.return_value
+    connection.exec_driver_sql.return_value.all.return_value = [("policy", True)]
+    connection.exec_driver_sql.return_value.scalar.return_value = guard_result
+    monkeypatch.setattr(sa, "create_engine", MagicMock(return_value=engine))
+    monkeypatch.setattr(
+        credentials,
+        "bootstrap_environment",
+        lambda *args: {"NEXUS_MIGRATION_PASSWORD": "non-secret-test-value"},
+    )
+    monkeypatch.setattr(credentials, "identity", lambda *args: None)
+    monkeypatch.setattr(credentials, "write_exclusive_credentials", forbid)
+    monkeypatch.setattr(credentials, "suppress_secret_logging", forbid)
+    monkeypatch.setattr(secrets, "token_urlsafe", forbid)
+    with pytest.raises(MigrationSafetyError, match="refusing rotation"):
+        credentials.provision(Path("never-read.example"), "7705524319955709990")
+    statements = [call.args[0] for call in connection.exec_driver_sql.call_args_list]
+    assert len(statements) == 2
+    assert "count(*) = 3" in statements[1]
+    assert "rolpassword IS NULL" in statements[1]
+    assert "NOT r.rolcanlogin" in statements[1]
+    engine.dispose.assert_called_once()
+
+
+def test_fresh_disabled_passwordless_roles_pass_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    connection = MagicMock()
+    connection.exec_driver_sql.return_value.all.return_value = [("policy", True)]
+    connection.exec_driver_sql.return_value.scalar.side_effect = [True, False]
+    monkeypatch.setattr(credentials, "identity", lambda *args: None)
+    credentials.disabled_policy(cast(Connection, connection), "7705524319955709990")
+    assert connection.exec_driver_sql.call_count == 3
+
+
+def test_unreviewed_logging_hooks_block_before_password_operations() -> None:
+    connection = MagicMock()
+    connection.exec_driver_sql.return_value.scalar.return_value = True
+    with pytest.raises(MigrationSafetyError, match="Unreviewed"):
+        credentials.suppress_secret_logging(cast(Connection, connection))
+    assert connection.exec_driver_sql.call_count == 1

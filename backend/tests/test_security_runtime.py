@@ -159,7 +159,10 @@ def test_tool_view_projection(tool: Connection, view: str, columns: tuple[str, .
 @pytest.mark.parametrize("role", ["tool", "app"])
 def test_actual_login_defaults(runtime_engines: dict[str, Engine], role: str) -> None:
     with runtime_engines[role].connect() as connection:
-        assert connection.exec_driver_sql("SELECT current_user").scalar() == f"nexus_{role}"
+        assert tuple(connection.exec_driver_sql("SELECT session_user, current_user").one()) == (
+            f"nexus_{role}",
+            f"nexus_{role}",
+        )
         assert connection.exec_driver_sql("SHOW search_path").scalar() == "pg_catalog, public"
 
 
@@ -179,6 +182,7 @@ def test_tool_base_table_reads_denied(tool: Connection, table: str) -> None:
         "INSERT INTO public.customers(name,email) VALUES ('test','test@example.invalid')",
         "UPDATE public.orders SET status='pending' WHERE false",
         "DELETE FROM public.shipment_events WHERE false",
+        "TRUNCATE public.shipment_events",
         "CREATE TABLE public.m14_forbidden_probe(id integer)",
         "CREATE TEMP TABLE m14_forbidden_probe(id integer)",
         "ALTER TABLE public.customers ADD COLUMN m14_forbidden_probe integer",
@@ -221,6 +225,8 @@ def test_app_audit_insert_without_returning(app: Connection) -> None:
         "INSERT INTO public.audit_events(id,request_id,event_type) "
         "OVERRIDING SYSTEM VALUE VALUES (999,gen_random_uuid(),'request')",
         "INSERT INTO public.customers(name,email) VALUES ('test','test@example.invalid')",
+        "UPDATE public.orders SET status='pending' WHERE false",
+        "DELETE FROM public.shipment_events WHERE false",
         "CREATE TABLE public.m14_forbidden_probe(id integer)",
         "CREATE TEMP TABLE m14_forbidden_probe(id integer)",
         "SET ROLE nexus_owner",

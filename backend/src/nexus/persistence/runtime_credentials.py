@@ -27,12 +27,15 @@ def disabled_policy(connection: Connection, cluster: str) -> None:
         raise MigrationSafetyError("Security policy must pass before credential provisioning.")
     if (
         connection.exec_driver_sql(
-            "SELECT count(*) FROM pg_roles WHERE rolname IN ('nexus_app', 'nexus_tool') "
-            "AND NOT rolcanlogin"
+            "SELECT count(*) = 3 AND bool_and(NOT r.rolcanlogin AND a.rolpassword IS NULL) "
+            "FROM pg_roles r JOIN pg_authid a ON a.oid = r.oid "
+            "WHERE r.rolname IN ('nexus_owner', 'nexus_app', 'nexus_tool')"
         ).scalar()
-        != 2
+        is not True
     ):
-        raise MigrationSafetyError("Both runtime roles must already be NOLOGIN.")
+        raise MigrationSafetyError(
+            "All three designated roles must be NOLOGIN and passwordless; refusing rotation."
+        )
     if connection.exec_driver_sql(
         "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
         "WHERE usename IN ('nexus_app', 'nexus_tool'))"

@@ -482,9 +482,13 @@ Views use explicit owner-rights security with schema-qualified sources. They exp
 all rows in their projections, including customer email, and do not provide tenant
 isolation. Audit insertion is limited to writer columns excluding generated `id`;
 writers omit `RETURNING`, and receive no sequence privileges. These controls are
-prepared source, not deployed permissions. Target database grants do not remove
-PUBLIC CONNECT/TEMP inherited in other databases; runtime LOGIN activation requires
-explicit acceptance of that scope or a separately approved isolation design.
+applied in nexus_ai under #013. The corrected verifier passed under #014, followed
+by owner-approved activation of nexus_app/nexus_tool and 49 authenticated permission
+tests under #015; independent review passed and M1.4 is PASS. nexus_owner remains
+NOLOGIN/passwordless. The owner explicitly accepted the target-scoped localhost MVP:
+target grants do not remove PUBLIC CONNECT/TEMP in other databases. No cluster-wide
+isolation or other-database/HBA change is implied. Runtime credentials remain private
+and Git-ignored; future rotation or broader isolation needs separate approval.
 
 The application roles cannot update or delete audit events, so API writes are append-only in normal operation. This is not an absolute guarantee against the table owner or a database superuser. A production-grade deployment would also review ownership, row-level security, and audit retention and deletion.
 

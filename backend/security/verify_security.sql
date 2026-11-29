@@ -12,13 +12,61 @@ writer_columns(column_name) AS (VALUES
     ('request_id'), ('event_type'), ('actor_id'), ('tool_name'), ('args_hash'),
     ('decision'), ('row_count'), ('latency_ms'), ('model'), ('error_code'), ('created_at')
 ),
-view_contract(view_name, columns, definition) AS (VALUES
-    ('v_customers', ARRAY['id','name','email'],
-     'SELECT customers.id, customers.name, customers.email FROM public.customers;'),
-    ('v_orders', ARRAY['id','customer_id','status','created_at','expected_delivery_at'],
-     'SELECT orders.id, orders.customer_id, orders.status, orders.created_at, orders.expected_delivery_at FROM public.orders;'),
-    ('v_shipment_events', ARRAY['id','order_id','event_type','occurred_at'],
-     'SELECT shipment_events.id, shipment_events.order_id, shipment_events.event_type, shipment_events.occurred_at FROM public.shipment_events;')
+view_contract(view_name, source_name, columns, types) AS (VALUES
+    ('v_customers', 'customers', ARRAY['id','name','email'], ARRAY['uuid','text','text']),
+    ('v_orders', 'orders', ARRAY['id','customer_id','status','created_at','expected_delivery_at'],
+     ARRAY['uuid','uuid','text','timestamp with time zone','timestamp with time zone']),
+    ('v_shipment_events', 'shipment_events', ARRAY['id','order_id','event_type','occurred_at'],
+     ARRAY['uuid','uuid','text','timestamp with time zone'])
+),
+-- NULL means object defaults, while an explicitly empty array means no entries.
+-- Expand one ACL item at a time: aclexplode('{}') raises on a zero-dimensional array.
+-- Indexes have no independent grantable ACL; their table privileges are checked below.
+relation_acl_entries AS (
+    SELECT c.relname, a.*
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+      LATERAL unnest(coalesce(c.relacl,
+        acldefault((CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END)::"char", c.relowner))) item(acl),
+      LATERAL aclexplode(ARRAY[item.acl]) a
+    WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f','S')
+),
+column_acl_entries AS (
+    SELECT c.relname, p.attname, a.*
+    FROM pg_attribute p JOIN pg_class c ON c.oid = p.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace,
+      LATERAL unnest(coalesce(p.attacl, acldefault('c', c.relowner))) item(acl),
+      LATERAL aclexplode(ARRAY[item.acl]) a
+    WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f')
+      AND p.attnum > 0 AND NOT p.attisdropped
+),
+view_definitions AS (
+    SELECT v.view_name, pg_get_viewdef(c.oid, true) AS definition
+    FROM view_contract v JOIN pg_namespace n ON n.nspname = 'public'
+      JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = v.view_name AND c.relkind = 'v'
+),
+-- A closed projection grammar, not whitespace/qualification stripping:
+-- SELECT ordered plain column references FROM one approved relation, then semicolon.
+-- Every non-whitespace character is tokenized; expressions, aliases, joins, filters,
+-- comments, extra clauses and extra statements cannot disappear during comparison.
+view_structure AS (
+    SELECT v.view_name, EXISTS (
+        SELECT 1
+        FROM (VALUES (''), (v.source_name || '.'), ('public.' || v.source_name || '.')) cp(prefix)
+        CROSS JOIN (VALUES (''), ('public.')) sp(prefix)
+        WHERE ARRAY(
+            SELECT lower(m.token[1]) FROM regexp_matches(d.definition,
+              '([A-Za-z_][A-Za-z_0-9]*|[^[:space:]])', 'g') WITH ORDINALITY m(token, position)
+            ORDER BY m.position
+        ) = ARRAY(
+            SELECT lower(m.token[1]) FROM regexp_matches(
+              'SELECT ' || (SELECT string_agg(cp.prefix || f.col, ', ' ORDER BY f.position)
+                           FROM unnest(v.columns) WITH ORDINALITY f(col, position))
+                || ' FROM ' || sp.prefix || v.source_name || ';',
+              '([A-Za-z_][A-Za-z_0-9]*|[^[:space:]])', 'g') WITH ORDINALITY m(token, position)
+            ORDER BY m.position
+        )
+    ) AS exact_projection
+    FROM view_contract v LEFT JOIN view_definitions d ON d.view_name = v.view_name
 ),
 checks(check_name, ok) AS (
     SELECT 'target_database', current_database() = 'nexus_ai'
@@ -59,23 +107,19 @@ checks(check_name, ok) AS (
     ) FROM runtime_roles
     UNION ALL SELECT 'public_database_revoked', NOT EXISTS (
         SELECT 1 FROM pg_database d,
-            LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
+            LATERAL unnest(coalesce(d.datacl, acldefault('d', d.datdba))) item(acl),
+            LATERAL aclexplode(ARRAY[item.acl]) a
         WHERE d.datname = current_database() AND a.grantee = 0
     )
     UNION ALL SELECT 'public_schema_revoked', NOT EXISTS (
         SELECT 1 FROM pg_namespace n,
-            LATERAL aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a
+            LATERAL unnest(coalesce(n.nspacl, acldefault('n', n.nspowner))) item(acl),
+            LATERAL aclexplode(ARRAY[item.acl]) a
         WHERE n.nspname = 'public' AND a.grantee = 0
     )
     UNION ALL SELECT 'public_relation_and_column_revoked', NOT EXISTS (
-        SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
-            LATERAL aclexplode(coalesce(c.relacl, '{}'::aclitem[])) a
-        WHERE n.nspname = 'public' AND a.grantee = 0
-        UNION ALL
-        SELECT 1 FROM pg_attribute p JOIN pg_class c ON c.oid = p.attrelid
-        JOIN pg_namespace n ON n.oid = c.relnamespace,
-            LATERAL aclexplode(coalesce(p.attacl, '{}'::aclitem[])) a
-        WHERE n.nspname = 'public' AND a.grantee = 0
+        SELECT 1 FROM relation_acl_entries WHERE grantee = 0
+        UNION ALL SELECT 1 FROM column_acl_entries WHERE grantee = 0
     )
     UNION ALL SELECT 'exact_effective_table_privileges', bool_and(
         has_table_privilege(r.role_name::name, 'public.' || o.object_name, p.privilege)
@@ -97,15 +141,23 @@ checks(check_name, ok) AS (
     UNION ALL SELECT 'no_sequence_privileges', bool_and(
         NOT has_sequence_privilege(r.role_name::name, 'public.audit_events_id_seq', p.privilege)
     ) FROM runtime_roles r CROSS JOIN (VALUES ('USAGE'), ('SELECT'), ('UPDATE')) p(privilege)
-    UNION ALL SELECT 'owner_rights_exact_views', bool_and(
+    UNION ALL SELECT 'owner_rights_exact_views', count(*) = 3 AND bool_and(coalesce((
         c.relkind = 'v' AND pg_get_userbyid(c.relowner) = 'nexus_owner'
-        AND coalesce(c.reloptions @> ARRAY['security_invoker=false'], false)
+        AND c.reloptions = ARRAY['security_invoker=false'] AND s.exact_projection
         AND ARRAY(SELECT a.attname::text FROM pg_attribute a
                   WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum) = v.columns
-        AND lower(regexp_replace(replace(pg_get_viewdef(c.oid, true), 'public.', ''), '[[:space:]]', '', 'g'))
-          = lower(regexp_replace(replace(v.definition, 'public.', ''), '[[:space:]]', '', 'g'))
-    ) FROM view_contract v JOIN pg_namespace n ON n.nspname = 'public'
+        AND ARRAY(SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a
+                  WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum) = v.types
+        AND source.relkind = 'r'
+        AND ARRAY(SELECT DISTINCT d.refobjid FROM pg_rewrite rw JOIN pg_depend d
+                  ON d.classid = 'pg_rewrite'::regclass AND d.objid = rw.oid
+                  WHERE rw.ev_class = c.oid AND rw.rulename = '_RETURN'
+                    AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> c.oid
+                  ORDER BY d.refobjid) = ARRAY[source.oid]
+    ), false)) FROM view_contract v JOIN view_structure s ON s.view_name = v.view_name
+      JOIN pg_namespace n ON n.nspname = 'public'
       JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = v.view_name
+      JOIN pg_class source ON source.relnamespace = n.oid AND source.relname = v.source_name
     UNION ALL SELECT 'no_row_isolation_claim', NOT EXISTS (
         SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND (c.relrowsecurity OR c.relforcerowsecurity)
@@ -117,7 +169,8 @@ checks(check_name, ok) AS (
         SELECT 1 FROM pg_default_acl d WHERE d.defaclrole = 'nexus_owner'::regrole
         AND d.defaclnamespace = 0 AND d.defaclobjtype = 'f'
     ) AND NOT EXISTS (
-        SELECT 1 FROM pg_default_acl d, LATERAL aclexplode(d.defaclacl) a
+        SELECT 1 FROM pg_default_acl d, LATERAL unnest(d.defaclacl) item(acl),
+            LATERAL aclexplode(ARRAY[item.acl]) a
         WHERE d.defaclrole = 'nexus_owner'::regrole AND
           (a.grantee = 0 OR a.grantee IN ('nexus_app'::regrole, 'nexus_tool'::regrole))
     )

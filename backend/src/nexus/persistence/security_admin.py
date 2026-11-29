@@ -162,6 +162,7 @@ def run_online(args: argparse.Namespace) -> int:
         poolclass=NullPool,
         hide_parameters=True,
         echo=False,
+        execution_options={"no_parameters": True},
         connect_args={"connect_timeout": 3},
     )
     try:

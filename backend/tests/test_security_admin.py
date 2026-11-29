@@ -181,7 +181,8 @@ def test_readonly_verifier_checks_effective_not_named_rights() -> None:
 def test_online_preflight_stops_before_mutation(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
     engine = MagicMock()
     connection = engine.connect.return_value.__enter__.return_value
-    monkeypatch.setattr(sa, "create_engine", lambda *args, **kwargs: engine)
+    factory = MagicMock(return_value=engine)
+    monkeypatch.setattr(sa, "create_engine", factory)
     monkeypatch.setattr(
         admin,
         "bootstrap_environment",
@@ -207,4 +208,5 @@ def test_online_preflight_stops_before_mutation(case: str, monkeypatch: pytest.M
             admin.run_online(args)
     statements = [call.args[0] for call in connection.exec_driver_sql.call_args_list]
     assert statements == ["SET TRANSACTION READ ONLY"]
+    assert factory.call_args.kwargs["execution_options"] == {"no_parameters": True}
     engine.dispose.assert_called_once()

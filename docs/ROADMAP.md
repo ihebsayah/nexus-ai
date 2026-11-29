@@ -34,7 +34,7 @@ flowchart LR
 | Milestone | Focus | Status |
 | --- | --- | --- |
 | M0 | Product and architecture foundation | Documentation complete (Step 0.3) |
-| M1 | Local environment and database foundation (M1.1–M1.5) | M1.1–M1.2 PASS; M1.3 PASS (isolated database); M1.4 preparation only; M1.5 planned |
+| M1 | Local environment and database foundation (M1.1–M1.5) | M1.1–M1.2 PASS; M1.3 PASS (isolated database); M1.4 PASS; M1.5 PASS |
 | M2 | Read-only tools and FastAPI API | Planned |
 | M3 | Local LLM, LangGraph, and MCP integration | Planned |
 | M4 | Next.js end-to-end MVP | Planned |
@@ -167,10 +167,17 @@ Requirement coverage: FR-014 schema foundation, NFR-004, NFR-007, NFR-011.
 
 ### M1.4 — Database security, views and roles
 
-Preparation and execution are separate gates. See [M1.4 preparation evidence](M1_4_VERIFICATION.md)
+Preparation and execution are separate gates. See [M1.4 verification evidence](M1_4_VERIFICATION.md)
 and [security deployment plan](../backend/security/README.md). Prepared SQL/tests do not
 satisfy the runtime exit criteria below. Deployment, credential creation and live
-permission tests remain subject to separate owner approval; M1.5 remains unstarted.
+permission tests required separate owner approval, recorded below.
+Under #013, the frozen initial schema and disabled-role policy were committed;
+the prepared read-only verifier initially failed. Under #014, the corrected official
+verifier and independent read-only review passed. Deployment verification is PASS;
+under #015 the owner separately approved target-scoped activation and authenticated
+tests. Only nexus_app/nexus_tool now have SCRAM-backed LOGIN; nexus_owner remains
+NOLOGIN/passwordless. All 49 authenticated tests, preservation checks and independent
+review passed: **M1.4 PASS**. No DDL was replayed. M1.5 preparation status is recorded below.
 
 Deliverables:
 
@@ -195,6 +202,16 @@ Exit criteria:
 Requirement coverage: FR-010 foundation, FR-012 foundation, NFR-004, NFR-005, NFR-006 foundation, NFR-011.
 
 ### M1.5 — Synthetic data and integration tests
+
+Under #016, source-only preparation defined 4 customers, 9 orders and 10 shipment
+events, with no audit seed. Under #018, fresh live preservation checks passed and
+Scope A seeded 4 customers, 9 orders and 10 shipment events. The second run was an
+exact no-op; three read-only seeded integration cases passed. Under #019, the owner
+approved creation of the marked nexus_m15_checks clone and all six rollback-scoped
+constraint tests passed with expected SQLSTATEs. Post-test data and preservation
+checks passed; the clone remains in place. **M1.5 PASS.**
+See [dataset](M1_5_DATASET.md), [evidence](M1_5_VERIFICATION.md) and
+[runbook](../backend/SEED_RUNBOOK.md).
 
 Deliverables:
 
