@@ -1,6 +1,5 @@
 """Framework- and database-independent M2 adapter protocols."""
 
-from collections.abc import Sequence
 from typing import Protocol
 from uuid import UUID
 
@@ -15,6 +14,7 @@ from nexus.application.readiness import ReadinessResourceRequest, ReadinessResou
 from nexus.domain.order_rules import Page, TimedPage
 from nexus.domain.seed_data import EventRecord, OrderRecord
 from nexus.domain.tool_contracts import (
+    CustomerResolution,
     CustomerSelector,
     CustomerSummary,
     OrderStatus,
@@ -63,8 +63,12 @@ class BusinessReadPort(Protocol):
         """
         ...
 
-    def resolve_customer(self, selector: CustomerSelector) -> Sequence[CustomerSummary]:
-        """Return exact case-insensitive ID/name matches, never customer email."""
+    def resolve_customer(self, selector: CustomerSelector) -> CustomerResolution:
+        """Resolve exact matches; adapters inspect at most 11 and return at most 10.
+
+        Name candidates are ordered by customer UUID ascending. ID selectors can
+        return only zero or one result. Ambiguous matches are never selected.
+        """
         ...
 
     def customer_orders(

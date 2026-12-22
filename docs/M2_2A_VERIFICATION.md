@@ -94,3 +94,10 @@ remains blocked before implementation by three additional contract issues from
 the comprehensive review: ambiguous-customer candidate bounds/truncation,
 repository failure outcome typing, and the unit for `row_count` in nested tool
 results. No adapter or database work was started.
+
+## Follow-up #026
+
+R3 implemented the approved bounded customer resolution, typed repository
+failure, and audit-count contracts. See [M2.1-R3 verification](M2_1_R3_VERIFICATION.md)
+for final contract review and current readiness status. No persistence adapter,
+SQL, or database work occurred under #026.

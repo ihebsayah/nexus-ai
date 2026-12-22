@@ -123,3 +123,10 @@ The full M2.1 revalidation remains **BLOCKED** by three additional contract
 decisions recorded in the R2 report: bounded ambiguity candidates, typed
 repository failure outcomes, and the `row_count` unit for nested results. No
 M2.2A adapter code has been started.
+
+## Follow-up #026
+
+R3 retains `TimedPage` and the overdue projection while finalizing the adjacent
+customer-resolution, repository-failure, and audit-count contracts. See
+[M2.1-R3 verification](M2_1_R3_VERIFICATION.md) for final revalidation; no
+database behavior was verified as part of that contract-only work.

@@ -166,6 +166,21 @@ field remains null in M2. A completed outcome uses `event_type=tool_decision` an
 `decision=completed`; an error outcome uses `event_type=error` and
 `decision=error`. No raw selector, email, SQL, or result row is stored.
 
+For every completed invocation, `row_count` is the number of top-level business
+results returned: list and history tools count returned orders, overdue counts
+returned overdue projections, and order details count one order regardless of
+its customer or shipment-event children. A successful empty result records zero.
+Nested records, metadata, truncation sentinels, internal candidate matches, and
+database rows not returned as business results are excluded. Error, denied,
+ambiguous, not-found, request, and pre-execution decision events store SQL NULL
+for `row_count`. This matches the nullable integer column and its non-negative
+check in the frozen initial schema; no schema change is required. The pure
+contract layer computes and validates successful counts before the future audit
+writer persists them. Ambiguity is a completed tool-decision outcome with NULL;
+not-found is an error outcome with `error_code=NOT_FOUND` and NULL. The typed
+tool result distinguishes both from a successful empty result whose count is
+zero.
+
 The request and allow/deny decision records are committed before business
 execution in one transaction for that phase. The outcome is committed in a
 separate transaction before any successful result is released.

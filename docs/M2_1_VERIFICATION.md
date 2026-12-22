@@ -1,15 +1,17 @@
 # M2.1 — Contracts and Ports Verification
 
-**Status: PASS — M2.1 only.** M2 as a whole remains planned and is not verified.
+**Historical status:** PASS at initial M2.1 contract delivery. M2 as a whole
+remains planned and is not verified.
 This step adds pure contracts and offline tests; it does not implement database,
 MCP, or FastAPI adapters.
 
 **Follow-up:** #024 added `TimedPage`; #025 added the related overdue projection.
 See [M2.1-R1](M2_1_R1_VERIFICATION.md) and
 [M2.1-R2 verification](M2_1_R2_VERIFICATION.md). Both overdue contract gaps are
-resolved and offline checks pass. Full M2.1 revalidation is still BLOCKED by
-unbounded ambiguity candidates, missing typed repository failure outcomes, and
-undefined `row_count` units for nested results. M2.2A is not ready to resume.
+resolved and offline checks pass. The three R2 findings were authorized and
+addressed in #026; see [M2.1-R3 verification](M2_1_R3_VERIFICATION.md) for
+current full revalidation status. Historical status and evidence below remain
+unchanged.
 
 ## Baseline and preservation
 

@@ -67,6 +67,9 @@ class CustomerSelectorKind(StrEnum):
 OrderStatus = NewType("OrderStatus", str)
 ShipmentEventType = NewType("ShipmentEventType", str)
 
+MAX_CUSTOMER_CANDIDATES = 10
+CUSTOMER_CANDIDATE_FETCH_LIMIT = MAX_CUSTOMER_CANDIDATES + 1
+
 
 class ToolContractError(ValueError):
     """A safe contract error; it deliberately does not retain rejected values."""
@@ -294,6 +297,67 @@ class CustomerCandidate:
             raise ValueError("name must be text")
 
 
+class CustomerResolutionKind(StrEnum):
+    NOT_FOUND = "not_found"
+    UNIQUE = "unique"
+    AMBIGUOUS = "ambiguous_customer"
+
+
+@dataclass(frozen=True, slots=True)
+class CustomerResolution:
+    """Bounded exact-match resolution; candidate ordering is UUID ascending."""
+
+    candidates: tuple[CustomerSummary, ...]
+    truncated: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.candidates, tuple):
+            raise ValueError("customer resolution candidates must be an immutable tuple")
+        if len(self.candidates) > MAX_CUSTOMER_CANDIDATES:
+            raise ValueError("customer resolution exceeds the candidate limit")
+        if any(not isinstance(item, CustomerSummary) for item in self.candidates):
+            raise ValueError("customer resolution requires customer summaries")
+        identifiers = tuple(item.customer_id for item in self.candidates)
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("customer resolution identifiers must be unique")
+        if identifiers != tuple(sorted(identifiers, key=str)):
+            raise ValueError("customer candidates must be ordered by customer ID")
+        if type(self.truncated) is not bool:
+            raise ValueError("truncated must be boolean")
+        if self.truncated and len(self.candidates) != MAX_CUSTOMER_CANDIDATES:
+            raise ValueError("truncated resolution must contain the candidate limit")
+        if len(self.candidates) < 2 and self.truncated:
+            raise ValueError("not-found and unique resolutions cannot be truncated")
+
+    @property
+    def kind(self) -> CustomerResolutionKind:
+        if not self.candidates:
+            return CustomerResolutionKind.NOT_FOUND
+        if len(self.candidates) == 1:
+            return CustomerResolutionKind.UNIQUE
+        return CustomerResolutionKind.AMBIGUOUS
+
+    @property
+    def customer(self) -> CustomerSummary | None:
+        """Return a customer only for a unique resolution; ambiguity never guesses."""
+        return self.candidates[0] if self.kind is CustomerResolutionKind.UNIQUE else None
+
+
+def customer_resolution_from_candidates(
+    candidates: tuple[CustomerSummary, ...],
+) -> CustomerResolution:
+    """Classify at most 11 adapter matches and discard the eleventh sentinel."""
+    if len(candidates) > CUSTOMER_CANDIDATE_FETCH_LIMIT:
+        raise ValueError("candidate input exceeds the bounded fetch limit")
+    ordered = tuple(sorted(candidates, key=lambda item: str(item.customer_id)))
+    if len({item.customer_id for item in ordered}) != len(ordered):
+        raise ValueError("customer candidate identifiers must be unique")
+    return CustomerResolution(
+        ordered[:MAX_CUSTOMER_CANDIDATES],
+        truncated=len(ordered) > MAX_CUSTOMER_CANDIDATES,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class OrderSummary:
     """M1.3 order projection; customer email is intentionally absent."""
@@ -398,10 +462,24 @@ class CustomerOrdersData:
 @dataclass(frozen=True, slots=True)
 class AmbiguousCustomerData:
     candidates: tuple[CustomerCandidate, ...]
+    truncated: bool = False
 
     def __post_init__(self) -> None:
-        if not self.candidates:
-            raise ValueError("Ambiguous customer result requires candidates")
+        if not isinstance(self.candidates, tuple):
+            raise ValueError("ambiguous candidates must be an immutable tuple")
+        if not 2 <= len(self.candidates) <= MAX_CUSTOMER_CANDIDATES:
+            raise ValueError("Ambiguous customer result requires 2 to 10 candidates")
+        if any(not isinstance(item, CustomerCandidate) for item in self.candidates):
+            raise ValueError("Ambiguous customer result requires candidate summaries")
+        ids = tuple(item.customer_id for item in self.candidates)
+        if len(set(ids)) != len(ids):
+            raise ValueError("Ambiguous customer candidate identifiers must be unique")
+        if ids != tuple(sorted(ids, key=str)):
+            raise ValueError("Ambiguous customer candidates must be ordered by customer ID")
+        if type(self.truncated) is not bool:
+            raise ValueError("truncated must be boolean")
+        if self.truncated and len(self.candidates) != MAX_CUSTOMER_CANDIDATES:
+            raise ValueError("truncated ambiguity must contain 10 candidates")
 
 
 ToolData = (
@@ -411,6 +489,7 @@ ToolData = (
     | CustomerOrdersData
     | AmbiguousCustomerData
 )
+SuccessfulToolData = PendingOrdersData | OrderDetailsData | OverdueOrdersData | CustomerOrdersData
 
 
 @dataclass(frozen=True, slots=True)
@@ -459,15 +538,54 @@ class ToolResult:
         if not isinstance(self.status, ToolStatus):
             raise ValueError("status is unsupported")
         if self.status is ToolStatus.OK:
-            if isinstance(self.data, (EmptyData, AmbiguousCustomerData)) or self.error is not None:
+            if (
+                not isinstance(
+                    self.data,
+                    (PendingOrdersData, OrderDetailsData, OverdueOrdersData, CustomerOrdersData),
+                )
+                or self.error is not None
+            ):
                 raise ValueError("ok result requires data and no error")
+            if self.meta.row_count != successful_result_row_count(self.data):
+                raise ValueError("successful row_count must count top-level business results")
         elif self.status is ToolStatus.NOT_FOUND:
             if not isinstance(self.data, EmptyData) or self.error is not None:
                 raise ValueError("not_found requires empty object data and no error")
+            if self.meta.row_count != 0 or self.meta.truncated:
+                raise ValueError("not_found metadata must have zero rows and no truncation")
         elif self.status is ToolStatus.AMBIGUOUS_CUSTOMER:
             if not isinstance(self.data, AmbiguousCustomerData) or self.error is not None:
                 raise ValueError("ambiguous result requires candidates and no error")
+            if self.meta.row_count != 0 or self.meta.truncated != self.data.truncated:
+                raise ValueError(
+                    "ambiguous metadata must expose zero results and candidate truncation"
+                )
         elif self.status is ToolStatus.ERROR and (
             not isinstance(self.data, EmptyData) or self.error is None
         ):
             raise ValueError("error result requires empty object data and an error")
+        elif self.status is ToolStatus.ERROR and (self.meta.row_count != 0 or self.meta.truncated):
+            raise ValueError("error metadata must have zero rows and no truncation")
+
+
+def successful_result_row_count(data: SuccessfulToolData) -> int:
+    """Count only top-level returned business results for a successful tool."""
+    if isinstance(data, PendingOrdersData | OverdueOrdersData | CustomerOrdersData):
+        return len(data.orders)
+    if isinstance(data, OrderDetailsData):
+        return 1
+    raise TypeError("unsupported successful tool result data")
+
+
+def audit_row_count(result: ToolResult) -> int | None:
+    """Return completion count; non-success outcomes intentionally persist SQL NULL."""
+    if not isinstance(result, ToolResult):
+        raise TypeError("result must be a ToolResult")
+    if result.status is not ToolStatus.OK:
+        return None
+    if isinstance(
+        result.data,
+        (PendingOrdersData, OrderDetailsData, OverdueOrdersData, CustomerOrdersData),
+    ):
+        return successful_result_row_count(result.data)
+    raise TypeError("successful tool result has unsupported data")

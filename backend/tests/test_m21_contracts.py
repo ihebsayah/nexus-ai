@@ -187,12 +187,17 @@ def test_result_envelopes_cover_success_empty_ambiguous_and_error_shapes() -> No
 
     ambiguity = ToolResult(
         ToolStatus.AMBIGUOUS_CUSTOMER,
-        AmbiguousCustomerData((CustomerCandidate(CUSTOMER_ID, "Fictional Depot"),)),
+        AmbiguousCustomerData(
+            (
+                CustomerCandidate(CUSTOMER_ID, "Fictional Depot"),
+                CustomerCandidate(UUID("00000000-0000-4000-8000-000000000099"), "Another Depot"),
+            )
+        ),
         None,
-        ToolMetadata(row_count=1, truncated=False, evaluated_at=NOW),
+        ToolMetadata(row_count=0, truncated=False, evaluated_at=NOW),
     )
     assert isinstance(ambiguity.data, AmbiguousCustomerData)
-    assert len(ambiguity.data.candidates) == 1
+    assert len(ambiguity.data.candidates) == 2
 
     with pytest.raises(ValueError, match="ok result"):
         ToolResult(ToolStatus.OK, EmptyData(), None, metadata)
@@ -274,6 +279,12 @@ def test_audit_contract_models_allowed_denied_multi_call_and_terminal_events() -
         row_count=0,
         created_at=NOW,
     )
+    completed_result = ToolResult(
+        ToolStatus.OK,
+        PendingOrdersData(()),
+        None,
+        ToolMetadata(row_count=0, truncated=False, evaluated_at=NOW),
+    )
     errored = AuditEvent(
         REQUEST_ID,
         AuditEventType.ERROR,
@@ -281,8 +292,14 @@ def test_audit_contract_models_allowed_denied_multi_call_and_terminal_events() -
         decision=AuditDecision.ERROR,
         error_code=ErrorCode.DB_TIMEOUT,
     )
-    OutcomeAudit(completed)
-    OutcomeAudit(errored)
+    failed_result = ToolResult(
+        ToolStatus.ERROR,
+        EmptyData(),
+        ToolError(ErrorCode.DB_TIMEOUT, True),
+        ToolMetadata(row_count=0, truncated=False, evaluated_at=NOW),
+    )
+    OutcomeAudit(completed, completed_result)
+    OutcomeAudit(errored, failed_result)
     allowed_success_sequence = (request, allowed, completed)
     denied_sequence = (request, denied)
     unknown_denied_sequence = (request, unknown_tool_denial)
@@ -340,6 +357,16 @@ def test_audit_contract_rejects_unsupported_events_and_naive_timestamps() -> Non
                 decision=AuditDecision.ALLOWED,
             )
         )
+    with pytest.raises(ValueError, match="typed tool result"):
+        OutcomeAudit(
+            AuditEvent(
+                REQUEST_ID,
+                AuditEventType.TOOL_DECISION,
+                tool_name=ToolName.LIST_PENDING_ORDERS,
+                decision=AuditDecision.COMPLETED,
+                row_count=0,
+            )
+        )
     with pytest.raises(ValueError, match="decision event must allow or deny"):
         DecisionAudit(
             AuditEvent(
@@ -347,6 +374,7 @@ def test_audit_contract_rejects_unsupported_events_and_naive_timestamps() -> Non
                 AuditEventType.TOOL_DECISION,
                 tool_name=ToolName.LIST_PENDING_ORDERS,
                 decision=AuditDecision.COMPLETED,
+                row_count=0,
             )
         )
     with pytest.raises(ValueError, match="cannot carry tool or outcome fields"):

@@ -234,6 +234,13 @@ When a customer selector is required, supply exactly one of `customer_id` (bare 
 
 Name and email matching are exact and case-insensitive. Zero matches return `not_found`; more than one match returns `ambiguous_customer` with candidate identifiers and names. The system does not guess.
 
+Customer resolution is bounded: candidates are ordered by customer UUID ascending,
+the repository inspects no more than 11 exact matches, and the response contains
+at most 10 ID/name summaries. Exactly 10 matches have `truncated=false`; an
+eleventh match sets `truncated=true` and is never returned. ID selectors resolve
+to zero or one customer. Ambiguity never selects a customer or runs a dependent
+business query. Email is used only for matching and is not returned.
+
 ### 8.1 `list_pending_orders`
 
 Arguments:
@@ -301,6 +308,31 @@ Behavior:
 - Row caps, column caps, and a planned `statement_timeout` of 1.5 seconds are enforced.
 - Tool results contain only the fields required for the answer and citations.
 - Email input is accepted for lookup but is not included in the default customer summary and is not written to audit logs in plaintext.
+
+Repository ports classify deadline failures as framework-independent
+`RepositoryTimeoutError` and other database execution failures as
+`RepositoryExecutionError`. The application maps them to retryable `DB_TIMEOUT`
+and `DB_ERROR` respectively, using fixed public messages. Adapters must not map
+explicit caller cancellation, programming errors, or invalid business arguments
+to either database error by default; they must not return partial results or
+retry automatically. Driver details, SQL, parameters, selectors, credentials,
+and customer data are not part of public errors or unredacted logs.
+
+`row_count` is the number of top-level business results returned by a successful
+tool invocation. Nested customers/events, metadata, truncation sentinels,
+intermediate database rows, ambiguity candidates, and audit records do not
+contribute. Thus order details always count as one, including its nested events;
+a successful empty result counts zero. Successful completed audit outcomes
+persist this count, while denied, failed, ambiguous, not-found, request, and
+pre-execution decision records use SQL NULL. Ambiguity is a completed
+tool-decision outcome; not-found is an error outcome with `error_code=NOT_FOUND`.
+
+For `list_pending_orders`, `get_overdue_orders`, and `get_customer_orders`, the
+top-level results are the returned order rows/projections. For
+`get_order_details`, the single returned order counts as one regardless of its
+customer and event children. A truncated page counts only returned business
+results, never its extra sentinel. Ambiguous candidate summaries are not business
+results and therefore do not increase the audit count.
 
 ## 9. Grounding and response validation
 

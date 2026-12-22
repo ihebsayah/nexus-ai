@@ -142,3 +142,11 @@ beyond the overdue projection authorized by #025. No M2.2A persistence adapter
 has been implemented. Actual view permissions, SQL behavior, latest-event
 selection, database-clock acquisition, N+1 avoidance, server timeout enforcement,
 and query performance require the separately approved M2.2A/M2.2B stages.
+
+## Follow-up #026
+
+The owner-approved R3 contract finalization resolves the three decisions below:
+bounded customer resolution, typed repository failures, and audit row-count
+semantics. See [M2.1-R3 verification](M2_1_R3_VERIFICATION.md) for updated
+contracts, tests, the complete refreshed matrix, and review status. The earlier
+review findings remain accurately recorded here as historical R2 findings.
