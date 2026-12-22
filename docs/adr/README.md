@@ -42,3 +42,5 @@ What small, verifiable work remains?
 | --- | --- | --- |
 | [0001](0001-local-first-runtime-topology.md) | Proposed | Host-native applications with containerized PostgreSQL and a modular monolith |
 | [0002](0002-local-dependencies-and-trust-boundaries.md) | Proposed | Local stdio MCP server as the sole governed data-access path, with strict trust and audit boundaries |
+| [0003](0003-m2-tool-execution-and-audit-orchestration.md) | Accepted | API-owned tool gateway and append-only audit lifecycle for M2 |
+| [0004](0004-m2-non-mutating-readiness.md) | Accepted | Non-mutating API/MCP/PostgreSQL readiness checks for M2 |

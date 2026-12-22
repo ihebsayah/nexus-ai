@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from nexus.domain.seed_data import STATUSES, CustomerRecord, EventRecord, OrderRecord
@@ -12,6 +12,25 @@ from nexus.domain.seed_data import STATUSES, CustomerRecord, EventRecord, OrderR
 class Page[T]:
     rows: tuple[T, ...]
     truncated: bool
+
+
+@dataclass(frozen=True)
+class TimedPage[T]:
+    """A bounded page and the authoritative timestamp used to evaluate it."""
+
+    page: Page[T]
+    evaluated_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.page, Page):
+            raise ValueError("page must be a Page")
+        if (
+            not isinstance(self.evaluated_at, datetime)
+            or self.evaluated_at.tzinfo is None
+            or self.evaluated_at.utcoffset() is None
+        ):
+            raise ValueError("evaluated_at must be a timezone-aware datetime")
+        object.__setattr__(self, "evaluated_at", self.evaluated_at.astimezone(UTC))
 
 
 def page[T](rows: Sequence[T], limit: int = 20) -> Page[T]:
